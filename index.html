@@ -4530,10 +4530,10 @@ window.__mnmScenery = function (f, scene, I, sky, WL) {
   const dayB = col(2763870).b, nightB = col(329750).b;
   const U = {
     uTime: { value: 0 }, uNight: { value: 0 },
-    uFog: { value: scene.fog.color }, uTop: I.uTop, uMid: I.uMid, uHor: I.uHor,
+    uFog: { value: scene.fog.color }, uClip: { value: 0 }, uWL: { value: WL }, uTop: I.uTop, uMid: I.uMid, uHor: I.uHor,
     uSun: { value: new f.Vector3(-60, 40, -340).normalize() }
   };
-  const HEAD = "uniform float uTime,uNight;uniform vec3 uFog,uTop,uMid,uHor,uSun;\n";
+  const HEAD = "uniform float uTime,uNight,uClip;uniform vec3 uFog,uTop,uMid,uHor,uSun;\n";
   const NOISE = `
 float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
 float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y);}
@@ -4563,7 +4563,7 @@ void main(){
     float band=exp(-pow(dot(d,normalize(vec3(.55,.35,.76)))*5.,2.));
     c+=vec3(.10,.12,.22)*band*fbm(d.xz*9.+d.y*5.)*uNight*smoothstep(.05,.3,h)*(1.-m);
     float st=h21(floor(d.xz/(h+.4)*260.));
-    c+=vec3(step(.9965,st))*(.5+.5*sin(uTime*2.+st*900.))*uNight*smoothstep(.04,.25,h)*(1.-m);
+    c+=vec3(step(.9965,st))*(.5+.5*sin(uTime*2.+st*900.))*uNight*smoothstep(.04,.25,h)*(1.-m)*(1.-uClip);
   } else c=mix(uHor,uFog,smoothstep(0.,-.04,h));
   gl_FragColor=vec4(c,1.);
   #include <colorspace_fragment>
@@ -4598,8 +4598,9 @@ void main(){
 
   /* vật liệu chung: ánh mặt trời + bầu trời + sương theo khoảng cách */
   const VS_COMMON = HEAD + "attribute vec3 tint;attribute float glow;varying vec3 vC,vN,vW;varying float vG;\n";
-  const FS = HEAD + `varying vec3 vC,vN,vW;varying float vG;uniform float uNear,uFar,uMax;
+  const FS = HEAD + `varying vec3 vC,vN,vW;varying float vG;uniform float uNear,uFar,uMax,uWL;
 void main(){
+  if(uClip>.5&&vW.y<uWL)discard;
   vec3 n=normalize(vN);if(!gl_FrontFacing)n=-n;
   vec3 sunC=mix(vec3(1.25,.66,.36),vec3(.14,.20,.42),uNight);
   vec3 amb=mix(vec3(.46,.36,.52),vec3(.09,.12,.24),uNight)*(.75+.35*n.y);
@@ -4621,61 +4622,73 @@ void main(){
   const VS_STATIC = `void main(){vC=tint;vG=glow;vN=normalize(mat3(modelMatrix)*normal);vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`;
   const put = (geo, material, name) => { const m = new f.Mesh(geo, material); m.frustumCulled = false; m.name = name; root.add(m); return m; };
 
-  /* ---------- 2. Núi đá vôi kiểu Tam Chúc ---------- */
+  /* ---------- 2. Núi đá vôi: vách dựng, khe xói, rừng phủ ---------- */
   const cone = new f.ConeGeometry(1, 1, 6), ball = new f.IcosahedronGeometry(1, 0);
-  const LEAF = [0x2f5a34, 0x3d6b36, 0x27482f, 0x52723a], ROCK = [0x8d8378, 0x746d68, 0xa0917e];
-  function karst(bag, cx, cz, R, H, trees) {
-    const seg = lite ? 11 : 15, rings = lite ? 7 : 10, ph = rnd(0, 6.28), lean = rnd(-.14, .14), lz = rnd(-.14, .14);
-    const pts = [];
-    for (let j = 0; j <= rings; j++) {
-      const t = j / rings, row = [];
-      const prof = Math.pow(Math.max(0, 1 - Math.pow(t, 2.4)), .62);
-      for (let i = 0; i < seg; i++) {
-        const a = i / seg * 6.2832;
-        const wob = 1 + .22 * Math.sin(3 * a + ph) + .13 * Math.sin(7 * a + ph * 2 + j * .9) + rnd(-.13, .13);
-        const r = j === rings ? R * .04 : R * prof * wob;
-        row.push([cx + Math.cos(a) * r + lean * H * t, WL - 1.5 + H * t * (1 + (j && j < rings ? rnd(-.05, .05) : 0)), cz + Math.sin(a) * r + lz * H * t]);
-      }
-      pts.push(row);
-    }
-    for (let j = 0; j < rings; j++) for (let i = 0; i < seg; i++) {
-      const k = (i + 1) % seg, A = pts[j][i], B = pts[j][k], C = pts[j + 1][i], D = pts[j + 1][k];
-      /* vách đá thành dải dọc liền mạch, phần còn lại phủ cây */
-      const an = i / seg * 6.2832, cliff = Math.sin(2 * an + ph) + .5 * Math.sin(5 * an - ph + j * .35);
-      const rock = j > 0 && j < rings * .72 && cliff > .55;
-      const c = rock ? ROCK[cliff > 1.05 ? 2 : j < rings * .3 ? 1 : 0] : LEAF[j > rings * .7 ? 1 : cliff < -.6 ? 2 : 0];
-      bag.tri(A, C, B, c); bag.tri(B, C, D, c);
-    }
-    const n = trees === undefined ? (lite ? 14 : 34) : trees;
-    for (let t = 0; t < n; t++) {
-      const j = Math.floor(rnd(1, rings)), i = Math.floor(rnd(0, seg)), p = pts[j][i], s = rnd(.045, .09) * R;
-      if (t % 3) bag.add(ball, LEAF[t % 4], p[0], p[1] + s * .5, p[2], { sx: s * 1.15, sy: s * .85, sz: s * 1.15, ry: rnd(0, 6) });
-      else bag.add(cone, LEAF[(t + 2) % 4], p[0], p[1] + s * 1.3, p[2], { sx: s * .8, sy: s * 2.8, sz: s * .8 });
-    }
+  const h3 = (x, y, z) => { const s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return s - Math.floor(s); };
+  const mix = (a, b, t) => a + (b - a) * t;
+  function n3(x, y, z) {
+    const X = Math.floor(x), Y = Math.floor(y), Z = Math.floor(z);
+    let u = x - X, v = y - Y, w = z - Z; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); w = w * w * (3 - 2 * w);
+    const l = (j, k) => mix(h3(X, Y + j, Z + k), h3(X + 1, Y + j, Z + k), u);
+    return mix(mix(l(0, 0), l(1, 0), v), mix(l(0, 1), l(1, 1), v), w) * 2 - 1;
   }
-  const cluster = (bag, x, z, R, H) => {
-    karst(bag, x, z, R, H);
-    karst(bag, x + R * rnd(.7, 1), z + R * rnd(-.5, .5), R * .62, H * rnd(.5, .75));
-    karst(bag, x - R * rnd(.6, .95), z + R * rnd(-.5, .5), R * .5, H * rnd(.35, .6));
+  const rocks = { far: { p: [], i: [] }, mid: { p: [], i: [] } };
+  const bushes = [[], [], [], [], [], []]; /* 4 sắc xanh, đào, mai */
+  const peaks = [];
+  function karst(which, cx, cz, R, H) {
+    const big = which === "mid";
+    const seg = big ? (lite ? 28 : 44) : (lite ? 20 : 30), rings = big ? (lite ? 16 : 26) : (lite ? 10 : 16);
+    const ph = rnd(0, 50), lx = rnd(-.12, .12), lz = rnd(-.12, .12), flat = rnd(2.6, 4.2);
+    const surf = (a, t, out) => {
+      const dx = Math.cos(a), dz = Math.sin(a);
+      const prof = Math.pow(Math.max(0, 1 - Math.pow(t, flat)), .55);
+      const big1 = n3(dx * 1.6 + ph, t * 2.2, dz * 1.6), mid1 = n3(dx * 4 + ph, t * 5, dz * 4);
+      const flute = Math.abs(n3(dx * 7 + ph, t * .8, dz * 7));
+      const r = R * prof * Math.max(.25, 1 + .34 * big1 + .15 * mid1 - .22 * flute) + (out || 0);
+      return [cx + dx * r + lx * H * t, WL - 1.5 + H * t * (1 + .16 * n3(dx * 2.3 + ph, 7, dz * 2.3) * t), cz + dz * r + lz * H * t];
+    };
+    const g = rocks[which], base = g.p.length / 3;
+    for (let j = 0; j <= rings; j++) for (let i = 0; i < seg; i++) g.p.push(...surf(i / seg * 6.2832, j / rings));
+    for (let j = 0; j < rings; j++) for (let i = 0; i < seg; i++) {
+      const a = base + j * seg + i, b = base + j * seg + (i + 1) % seg, c = a + seg, d = b + seg;
+      g.i.push(a, c, b, b, c, d);
+    }
+    /* bụi cây: dày trên đỉnh và gờ, thưa trên vách */
+    const n = Math.round(R * (big ? 8 : 2.6) * (lite ? .4 : 1));
+    for (let k = 0; k < n; k++) {
+      const a = rnd(0, 6.2832), top = rnd(0, 1) < .55;
+      const t = top ? rnd(.66, 1) : (rnd(0, 1) < .3 ? rnd(.04, .2) : rnd(.04, .66));
+      if (!top && t > .2 && n3(Math.cos(a) * 2.5 + ph, t * 3, Math.sin(a) * 2.5) < .05) continue;
+      const q = surf(a, t, R * .015), s = rnd(.035, .085) * R * (top ? 1.1 : .85);
+      let tone = Math.floor(rnd(0, 4));
+      if (big && t < .34 && rnd(0, 1) < .55) tone = n3(q[0] * .12, 3, q[2] * .12) > -.1 ? 4 : 5; /* từng khóm đào, khóm mai */
+      bushes[tone].push([q[0], q[1] + s * .2, q[2], rnd(0, 6.28), s]);
+    }
+    const peak = { cx, cz, R, H, surf }; peaks.push(peak); return peak;
+  }
+  const cluster = (which, x, z, R, H) => {
+    const main = karst(which, x, z, R, H);
+    karst(which, x + R * rnd(.7, 1), z + R * rnd(-.5, .5), R * .6, H * rnd(.5, .78));
+    karst(which, x - R * rnd(.6, .95), z + R * rnd(-.5, .5), R * .48, H * rnd(.35, .62));
+    karst(which, x + R * rnd(-.4, .4), z + R * rnd(.6, .9), R * .3, H * rnd(.15, .3));
+    return main;
   };
 
   /* vòng núi xa */
-  const far = new Bag(), N = lite ? 18 : 26;
+  const N = lite ? 18 : 26;
   for (let i = 0; i < N; i++) {
-    const a = i / N * 6.2832 + rnd(-.08, .08), r = rnd(285, 345);
+    const a = i / N * 6.2832 + rnd(-.08, .08), r = rnd(285, 340);
     const south = Math.max(0, Math.sin(a)), sunGap = Math.cos(a - Math.atan2(-340, -60)) > .93;
-    const H = rnd(34, 78) * (1 - .25 * south) * (sunGap ? .45 : 1);
-    cluster(far, Math.cos(a) * r, Math.sin(a) * r, rnd(26, 40), H);
+    const H = rnd(36, 84) * (1 - .25 * south) * (sunGap ? .45 : 1);
+    cluster("far", Math.cos(a) * r, Math.sin(a) * r, rnd(24, 38), H);
   }
-  put(far.build(), mat(VS_STATIC, 90, 420, .80), "farMountains");
-
   /* đảo đá tầm trung */
-  const mid = new Bag();
-  [[-128, -92, 20, 40], [118, -108, 24, 50], [-150, 48, 22, 34], [142, 62, 18, 30], [-92, 160, 20, 36],
-   [96, 172, 24, 42], [-20, -185, 22, 34], [190, -20, 26, 46], [-205, -30, 28, 52], [52, 255, 20, 30], [-62, 270, 24, 38]]
-    .forEach(p => cluster(mid, p[0], p[1], p[2], p[3]));
+  const isles = [[-128, -92, 20, 44], [118, -108, 24, 54], [-150, 48, 22, 38], [142, 62, 18, 34], [-92, 160, 20, 40],
+   [96, 172, 24, 46], [-20, -185, 22, 38], [190, -20, 26, 50], [-205, -30, 28, 56], [52, 255, 20, 34], [-62, 270, 24, 42]]
+    .map(p => cluster("mid", p[0], p[1], p[2], p[3]));
 
-  /* ---------- 3. Tháp, cổng tam quan trên hồ ---------- */
+  /* ---------- 3. Tháp trên hồ ---------- */
+  const mid = new Bag();
   const box = new f.BoxGeometry(1, 1, 1), cyl = new f.CylinderGeometry(1, 1, 1, 10), roofG = new f.CylinderGeometry(.34, 1, 1, 4, 1);
   const RED = 0x8e2a1e, ROOF = 0x3b1a16, WALL = 0xd9b98a, GOLD = 0xe9b955, STONE = 0x8a8178;
   function roof(bag, x, y, z, w, d, h) {
@@ -4703,26 +4716,61 @@ void main(){
     tower(mid, t[0], t[1], t[2], t[3]);
     for (let k = 0; k < 4; k++) {
       const a = 2 + k * 1.35;
-      karst(mid, t[0] + Math.cos(a) * 12 * t[2], t[1] + Math.sin(a) * 12 * t[2], rnd(4, 7), rnd(4, 11), 7);
+      karst("mid", t[0] + Math.cos(a) * 12 * t[2], t[1] + Math.sin(a) * 12 * t[2], rnd(4, 7), rnd(4, 11));
     }
   });
-  (function gate(bag, z) {
-    for (const x of [-22, -13, 13, 22]) {
-      bag.add(cyl, STONE, x, WL + .7, z, { sx: 2, sy: 1.8, sz: 2 });
-      const H = Math.abs(x) < 15 ? 13 : 9;
-      bag.add(cyl, RED, x, WL + 1.5 + H / 2, z, { sx: .85, sy: H, sz: .85 });
-    }
-    const Y = WL + 14.5;
-    bag.add(box, RED, 0, Y - 1.4, z, { sx: 28, sy: 1.1, sz: 1.4 });
-    bag.add(box, GOLD, 0, Y - 2.9, z, { sx: 9, sy: 1.8, sz: .5 });
-    roof(bag, 0, Y - .9, z, 33, 8, 3.2);
-    bag.add(box, WALL, 0, Y + 3, z, { sx: 13, sy: 2.4, sz: 2.6 });
-    roof(bag, 0, Y + 4.2, z, 19, 6.5, 2.8);
-    for (const s of [-1, 1]) roof(bag, s * 18.5, WL + 10.4, z, 12, 6, 2.2);
-    for (const x of [-9, -4.5, 4.5, 9, -17.5, 17.5])
-      bag.add(ball, 0xff5a2a, x, Math.abs(x) > 15 ? WL + 8.6 : Y - 3.1, z, { sx: .75, sy: .95, sz: .75, glow: 1 });
-  })(mid, 138);
   put(mid.build(), mat(VS_STATIC, 80, 400, .72), "islands");
+
+  /* vật liệu đá: thớ dọc, mảng rừng, viền nắng */
+  const ROCKFS = HEAD + NOISE + `varying vec3 vN,vW;uniform float uNear,uFar,uMax,uWL;
+void main(){
+  if(uClip>.5&&vW.y<uWL)discard;
+  vec3 n=normalize(vN);if(!gl_FrontFacing)n=-n;
+  float hgt=vW.y-uWL;
+  vec2 side=vec2(vW.x+vW.z*.7,vW.z-vW.x*.7);
+  float streak=fbm(vec2(side.x*.42,hgt*.055));
+  float strata=vn(vec2(hgt*.55+fbm(side*.09)*3.,3.));
+  float grain=fbm(vec2(side.x*1.3,hgt*1.1+side.y*.4));
+  vec3 rock=mix(vec3(.13,.12,.13),vec3(.56,.50,.43),smoothstep(.25,.72,streak));
+  rock=mix(rock,vec3(.50,.34,.22),smoothstep(.55,.85,vn(vec2(side.x*.16,hgt*.03)))*.55);
+  rock*=.78+.28*strata+.3*(grain-.5);
+  vec2 bp=vec2(side.x*.75,hgt*.34);
+  vec3 bump=vec3(vn(bp)-.5,vn(bp*2.3+5.)-.5,vn(bp*1.4+11.)-.5);
+  n=normalize(n+bump*(1.15*(1.-smoothstep(200.,420.,distance(vW,cameraPosition)))+.25));
+  float crack=smoothstep(.0,.09,abs(fbm(vec2(side.x*.55,hgt*.12))-.5));
+  rock*=.68+.32*crack;
+  float patchy=fbm(vW.xz*.11+hgt*.07);
+  float veg=smoothstep(.34,.52,patchy*.75+n.y*.55+(grain-.5)*.35+smoothstep(20.,60.,hgt)*.1-.1);
+  vec3 green=mix(vec3(.018,.060,.026),vec3(.11,.20,.045),fbm(vW.xz*.55+hgt*.4));
+  green*=.7+.9*vn(vec2(side.x*1.7,hgt*1.7));
+  vec3 base=mix(rock,green,veg);
+  base*=mix(.45,1.,smoothstep(.0,3.5,hgt)); /* chân núi ẩm, sẫm */
+  vec3 sunC=mix(vec3(1.55,.80,.42),vec3(.16,.23,.48),uNight);
+  vec3 amb=mix(vec3(.44,.35,.55),vec3(.09,.12,.25),uNight)*(.72+.4*n.y);
+  float nl=max(dot(n,uSun),0.),nf=max(dot(n,normalize(vec3(.3,.5,.8))),0.);
+  vec3 c=base*(amb+sunC*nl+mix(vec3(.42,.28,.26),vec3(.03),uNight)*nf);
+  vec3 V=normalize(cameraPosition-vW);
+  float rim=pow(1.-max(dot(n,V),0.),3.)*max(dot(-V,uSun),0.);
+  c+=vec3(1.,.5,.22)*rim*.55*(1.-uNight);
+  float d=distance(vW,cameraPosition);
+  float fg=smoothstep(uNear,uFar,d)*uMax;
+  float low=(1.-smoothstep(0.,15.,vW.y))*smoothstep(uNear,uFar*.6,d);
+  vec3 air=mix(uFog,mix(uHor,uMid,.55),smoothstep(4.,60.,vW.y));
+  c=mix(c,air,clamp(fg+low*.5,0.,.96));
+  gl_FragColor=vec4(c,1.);
+  #include <colorspace_fragment>
+}`;
+  const rockMat = (near, far, max) => new f.ShaderMaterial({
+    fog: false, side: f.DoubleSide, uniforms: Object.assign({ uNear: { value: near }, uFar: { value: far }, uMax: { value: max } }, U),
+    vertexShader: "varying vec3 vN,vW;void main(){vN=normalize(mat3(modelMatrix)*normal);vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}",
+    fragmentShader: ROCKFS
+  });
+  [["far", 100, 430, .80, "farMountains"], ["mid", 90, 420, .70, "islandRocks"]].forEach(q => {
+    const g = new f.BufferGeometry();
+    g.setAttribute("position", new f.Float32BufferAttribute(rocks[q[0]].p, 3));
+    g.setIndex(rocks[q[0]].i); g.computeVertexNormals();
+    put(g, rockMat(q[1], q[2], q[3]), q[4]);
+  });
 
   /* ---------- 4. Sen và hoa đăng (bập bềnh theo sóng) ---------- */
   const WAVE = `float wv(vec2 p,float t){return .032*sin(.42*p.x+.30*p.y-.85*t)+.020*sin(-.25*p.x+.55*p.y+1.25*t+1.7)+.010*sin(.9*p.x+.35*p.y+2.1*t+4.1);}\n`;
@@ -4861,6 +4909,144 @@ void main(){float a=atan(vP.z,vP.x);
     const ring = put(new f.CylinderGeometry(q[0], q[0], q[1], 72, 1, true), m, "mist" + i);
     ring.position.y = WL + q[1] / 2 - .3;
   });
+
+
+
+  /* ---------- 8a. Rừng cây, đào mai ---------- */
+  const VS_INST = `void main(){vC=tint;vG=glow;mat4 m=modelMatrix*instanceMatrix;
+  vec4 w=m*vec4(position,1.);vN=normalize(mat3(m)*normal);vW=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`;
+  /* tán gồ ghề: khối 20 mặt bị đẩy lệch */
+  const clumpBase = new f.IcosahedronGeometry(1, 0);
+  { const a = clumpBase.attributes.position; for (let i = 0; i < a.count; i++) {
+      const x = a.getX(i), y = a.getY(i), z = a.getZ(i), k = 1 + .45 * n3(x * 2.7, y * 2.7, z * 2.7);
+      a.setXYZ(i, x * k, y * k * .8, z * k); } }
+  [0x2c5a30, 0x3f6e34, 0x22462c, 0x5d7c33, 0xe77f9d, 0xeab83c].forEach((c, k) => {
+    if (!bushes[k].length) return;
+    const bag = new Bag(); bag.add(clumpBase, c, 0, 0, 0);
+    instanced(bag.build(), mat(VS_INST, 90, 420, .76), bushes[k], "forest" + k);
+  });
+
+  /* ---------- 8b. Thác nước ---------- */
+  const fallMat = new f.ShaderMaterial({
+    transparent: true, depthWrite: false, side: f.DoubleSide, fog: false, uniforms: Object.assign({}, U),
+    vertexShader: "varying vec2 vU;varying vec3 vW;void main(){vU=uv;vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}",
+    fragmentShader: HEAD + NOISE + `varying vec2 vU;varying vec3 vW;
+void main(){
+  float s=fbm(vec2(vU.x*9.,vU.y*5.+uTime*1.5)),s2=vn(vec2(vU.x*23.,vU.y*14.+uTime*3.3));
+  float edge=smoothstep(0.,.22,vU.x)*smoothstep(1.,.78,vU.x);
+  float a=edge*clamp(.25+1.5*(s-.35)+.5*(s2-.5)+vU.y*vU.y*.4,0.,1.)*smoothstep(0.,.08,vU.y+.02);
+  vec3 c=mix(vec3(1.,.86,.78),vec3(.34,.44,.70),uNight);
+  c=mix(c,uFog,smoothstep(100.,430.,distance(vW,cameraPosition))*.7);
+  gl_FragColor=vec4(c,a*.93);
+  #include <colorspace_fragment>
+}`
+  });
+  const spray = [];
+  [0, 1, 2, 3, 4, 7, 8].forEach(idx => {
+    const k = isles[idx], a0 = Math.atan2(-k.cz, -k.cx) + rnd(-.25, .25), steps = 30, p = [], uv = [], ix = [];
+    for (let j = 0; j <= steps; j++) {
+      const v = j / steps, t = .74 * (1 - v), a = a0 + .06 * Math.sin(v * 7 + idx), half = (.065 + .12 * v);
+      const L = k.surf(a - half, t, 1.6), Rr = k.surf(a + half, t, 1.6);
+      p.push(...L, ...Rr); uv.push(0, v, 1, v);
+      if (j < steps) { const b = j * 2; ix.push(b, b + 2, b + 1, b + 1, b + 2, b + 3); }
+    }
+    const g = new f.BufferGeometry();
+    g.setAttribute("position", new f.Float32BufferAttribute(p, 3)); g.setAttribute("uv", new f.Float32BufferAttribute(uv, 2)); g.setIndex(ix);
+    put(g, fallMat, "waterfall" + idx);
+    const foot = k.surf(a0, .03, 2.5);
+    for (let i = 0; i < 6; i++) spray.push([foot[0] + rnd(-3, 3), WL + rnd(0, 1.6), foot[2] + rnd(-3, 3)]);
+  });
+  glows(spray, 7, 0xffd9c4, 0, .55);
+
+  /* ---------- 8c. Thuyền nan chài cá ---------- */
+  const nan = new Bag();
+  const hull = new f.CylinderGeometry(1, .55, 1, 10, 1);
+  nan.add(hull, 0x6b4a26, 0, .16, 0, { sx: .72, sy: .34, sz: 2.3 });
+  nan.add(hull, 0xa8844c, 0, .36, 0, { sx: .58, sy: .08, sz: 1.95 });
+  nan.add(new f.CylinderGeometry(.18, .3, .75, 8), 0x3b4a63, 0, .78, -.5);
+  nan.add(ball, 0xd9a074, 0, 1.3, -.5, { sx: .2, sy: .2, sz: .2 });
+  nan.add(cone, 0xe8d9a8, 0, 1.52, -.5, { sx: .46, sy: .26, sz: .46 });
+  nan.add(cyl, 0x4a3018, .5, 1.0, .1, { sx: .03, sy: 2.6, sz: .03, rz: -.55, rx: .45 });
+  nan.add(cyl, 0x4a3018, 0, .95, 1.6, { sx: .03, sy: 1.2, sz: .03 });
+  nan.add(ball, 0xff7a2a, 0, 1.5, 1.6, { sx: .17, sy: .22, sz: .17, glow: 1 });
+  const VS_SAIL = WAVE + `void main(){vC=tint;vG=glow;
+  vec3 o=instanceMatrix[3].xyz;float s=length(instanceMatrix[0].xyz);
+  float rad=7.+fract(abs(o.x)*.137)*6.,sp=.55/rad,a=o.x+uTime*sp;
+  vec3 ce=o+vec3(cos(a)*rad,0.,sin(a)*rad);ce.y+=wv(ce.xz,uTime);
+  vec3 fw=vec3(-sin(a),0.,cos(a)),rt=vec3(cos(a),0.,sin(a)),p=position*s;
+  vec3 w=ce+rt*p.x+vec3(0.,p.y,0.)+fw*p.z;
+  vN=normalize(rt*normal.x+vec3(0.,normal.y,0.)+fw*normal.z);vW=w;gl_Position=projectionMatrix*viewMatrix*vec4(w,1.);}`;
+  const sail = [[-50, -18], [58, 8], [-48, 62], [54, 76], [38, -78], [-66, -64], [78, -40]]
+    .map(c => [c[0], WL, c[1], 0, rnd(1.15, 1.4)]);
+  instanced(nan.build(), mat(VS_SAIL, 70, 330, .8), sail, "fishingBoats");
+
+  /* ---------- 8. Mặt hồ phản chiếu núi, tháp, trời, đèn ---------- */
+  (function reflections() {
+    const waters = [];
+    scene.traverse(o => { if (o.isMesh && o.material.customProgramCacheKey && /^mnmWater/.test(o.material.customProgramCacheKey())) waters.push(o); });
+    if (!waters.length) return;
+    const opt = f.HalfFloatType ? { type: f.HalfFloatType } : {};
+    const rt = new f.WebGLRenderTarget(4, 4, opt);
+    const R = { uRefl: { value: rt.texture }, uRM: { value: new f.Matrix4() }, uT2: U.uTime };
+    waters.forEach(w => {
+      const m = w.material, prev = m.onBeforeCompile, key = m.customProgramCacheKey();
+      m.onBeforeCompile = (sh, r) => {
+        prev(sh, r);
+        Object.assign(sh.uniforms, R);
+        sh.vertexShader = sh.vertexShader
+          .replace("#include <common>", "#include <common>\nuniform mat4 uRM;varying vec4 vRefl;varying vec3 vWP;")
+          .replace("#include <project_vertex>", "#include <project_vertex>\nvec4 wp4=modelMatrix*vec4(transformed,1.);vWP=wp4.xyz;vRefl=uRM*wp4;");
+        sh.fragmentShader = sh.fragmentShader
+          .replace("#include <common>", "#include <common>\nuniform sampler2D uRefl;uniform float uT2;varying vec4 vRefl;varying vec3 vWP;")
+          .replace("#include <opaque_fragment>", `{
+  vec2 p=vWP.xz;float t=uT2;
+  vec2 rip=vec2(sin(p.y*1.7+t*1.3+sin(p.x*.6))+.6*sin(p.x*3.1-p.y*2.3+t*2.1),sin(p.x*1.3-t*1.1+sin(p.y*.8))+.6*sin(p.y*4.2+t*2.6));
+  float dist=length(vViewPosition);
+  vec2 uv=vRefl.xy/vRefl.w+rip*vec2(.0022,.0065)*(1.-smoothstep(30.,260.,dist));
+  vec3 rc=texture2D(uRefl,clamp(uv,.002,.998)).rgb;
+  float cs=clamp(dot(normal,normalize(vViewPosition)),0.,1.);
+  outgoingLight=mix(outgoingLight,rc*.9,clamp(.22+.7*pow(1.-cs,2.5),0.,.82));
+}
+#include <opaque_fragment>`)
+          .replace("#include <fog_fragment>", `#ifdef USE_FOG
+  float fogFactor=(1.-exp(-fogDensity*fogDensity*vFogDepth*vFogDepth))*mix(.5,1.,smoothstep(200.,430.,vFogDepth));
+  gl_FragColor.rgb=mix(gl_FragColor.rgb,fogColor,fogFactor);
+#endif`);
+      };
+      m.customProgramCacheKey = () => key + "R";
+      m.needsUpdate = true;
+    });
+    sky.layers.enable(1);
+    scene.children.forEach(o => { if (o.isSprite) o.layers.enable(1); });
+    root.traverse(o => { if (!/^mist/.test(o.name)) o.layers.enable(1); });
+
+    const cam = new f.PerspectiveCamera(), size = new f.Vector2();
+    const pos = new f.Vector3(), dir = new f.Vector3(), up = new f.Vector3(), tgt = new f.Vector3();
+    cam.layers.set(1);
+    const scale = lite ? .35 : .55;
+    waters[0].onBeforeRender = function (renderer, sc, camera) {
+      renderer.getDrawingBufferSize(size);
+      const w = Math.max(4, size.x * scale | 0), h = Math.max(4, size.y * scale | 0);
+      if (rt.width !== w || rt.height !== h) rt.setSize(w, h);
+      pos.setFromMatrixPosition(camera.matrixWorld);
+      if (pos.y <= WL + .05) return;
+      camera.getWorldDirection(dir);
+      up.set(0, 1, 0).transformDirection(camera.matrixWorld);
+      pos.y = 2 * WL - pos.y; dir.y = -dir.y; up.y = -up.y;
+      cam.position.copy(pos); cam.up.copy(up); cam.lookAt(tgt.copy(pos).add(dir));
+      cam.updateMatrixWorld();
+      cam.projectionMatrix.copy(camera.projectionMatrix);
+      cam.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
+      R.uRM.value.set(.5, 0, 0, .5, 0, .5, 0, .5, 0, 0, .5, .5, 0, 0, 0, 1).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse);
+      const old = renderer.getRenderTarget(), auto = renderer.shadowMap.autoUpdate, need = renderer.shadowMap.needsUpdate;
+      renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = false;
+      U.uClip.value = 1;
+      renderer.setRenderTarget(rt); renderer.clear(); renderer.render(sc, cam);
+      renderer.setRenderTarget(old);
+      U.uClip.value = 0;
+      renderer.shadowMap.autoUpdate = auto; renderer.shadowMap.needsUpdate = need;
+    };
+  })();
 
   /* đồng hồ và độ tối ngày/đêm */
   const t0 = performance.now();
