@@ -4632,8 +4632,9 @@ void main(){
     const l = (j, k) => mix(h3(X, Y + j, Z + k), h3(X + 1, Y + j, Z + k), u);
     return mix(mix(l(0, 0), l(1, 0), v), mix(l(0, 1), l(1, 1), v), w) * 2 - 1;
   }
-  const rocks = { far: { p: [], i: [] }, mid: { p: [], i: [] } };
-  const bushes = [[], [], [], [], [], []]; /* 4 sắc xanh, đào, mai */
+  const chunks = {}, lod = [];
+  let chunk = null;
+  const useChunk = (key, x, z) => chunk = chunks[key] || (chunks[key] = { key, x, z, hi: { p: [], i: [] }, lo: { p: [], i: [] }, bushes: [] });
   const peaks = [];
   function karst(which, cx, cz, R, H) {
     const big = which === "mid";
@@ -4647,12 +4648,16 @@ void main(){
       const r = R * prof * Math.max(.25, 1 + .34 * big1 + .15 * mid1 - .22 * flute) + (out || 0);
       return [cx + dx * r + lx * H * t, WL - 1.5 + H * t * (1 + .16 * n3(dx * 2.3 + ph, 7, dz * 2.3) * t), cz + dz * r + lz * H * t];
     };
-    const g = rocks[which], base = g.p.length / 3;
-    for (let j = 0; j <= rings; j++) for (let i = 0; i < seg; i++) g.p.push(...surf(i / seg * 6.2832, j / rings));
-    for (let j = 0; j < rings; j++) for (let i = 0; i < seg; i++) {
-      const a = base + j * seg + i, b = base + j * seg + (i + 1) % seg, c = a + seg, d = b + seg;
-      g.i.push(a, c, b, b, c, d);
-    }
+    const skin = (g, sg, rg) => {
+      const base = g.p.length / 3;
+      for (let j = 0; j <= rg; j++) for (let i = 0; i < sg; i++) g.p.push(...surf(i / sg * 6.2832, j / rg));
+      for (let j = 0; j < rg; j++) for (let i = 0; i < sg; i++) {
+        const a = base + j * sg + i, b = base + j * sg + (i + 1) % sg, c = a + sg, d = b + sg;
+        g.i.push(a, c, b, b, c, d);
+      }
+    };
+    if (big) skin(chunk.hi, seg, rings);
+    skin(chunk.lo, big ? (lite ? 14 : 20) : (lite ? 14 : 18), big ? (lite ? 8 : 11) : (lite ? 7 : 9));
     /* bụi cây: dày trên đỉnh và gờ, thưa trên vách */
     const n = Math.round(R * (big ? 8 : 2.6) * (lite ? .4 : 1));
     for (let k = 0; k < n; k++) {
@@ -4662,7 +4667,7 @@ void main(){
       const q = surf(a, t, R * .015), s = rnd(.035, .085) * R * (top ? 1.1 : .85);
       let tone = Math.floor(rnd(0, 4));
       if (big && t < .34 && rnd(0, 1) < .55) tone = n3(q[0] * .12, 3, q[2] * .12) > -.1 ? 4 : 5; /* từng khóm đào, khóm mai */
-      bushes[tone].push([q[0], q[1] + s * .2, q[2], rnd(0, 6.28), s]);
+      chunk.bushes.push([q[0], q[1] + s * .2, q[2], rnd(0, 6.28), s, tone]);
     }
     const peak = { cx, cz, R, H, surf }; peaks.push(peak); return peak;
   }
@@ -4680,12 +4685,14 @@ void main(){
     const a = i / N * 6.2832 + rnd(-.08, .08), r = rnd(285, 340);
     const south = Math.max(0, Math.sin(a)), sunGap = Math.cos(a - Math.atan2(-340, -60)) > .93;
     const H = rnd(36, 84) * (1 - .25 * south) * (sunGap ? .45 : 1);
+    const sec = Math.floor((i + .5) / N * 8) % 8, sa = (sec + .5) / 8 * 6.2832;
+    useChunk("far" + sec, Math.cos(sa) * 312, Math.sin(sa) * 312);
     cluster("far", Math.cos(a) * r, Math.sin(a) * r, rnd(24, 38), H);
   }
   /* đảo đá tầm trung */
   const isles = [[-128, -92, 20, 44], [118, -108, 24, 54], [-150, 48, 22, 38], [142, 62, 18, 34], [-92, 160, 20, 40],
    [96, 172, 24, 46], [-20, -185, 22, 38], [190, -20, 26, 50], [-205, -30, 28, 56], [52, 255, 20, 34], [-62, 270, 24, 42]]
-    .map(p => cluster("mid", p[0], p[1], p[2], p[3]));
+    .map((p, i) => { useChunk("isle" + i, p[0], p[1]); return cluster("mid", p[0], p[1], p[2], p[3]); });
 
   /* ---------- 3. Tháp trên hồ ---------- */
   const mid = new Bag();
@@ -4714,6 +4721,7 @@ void main(){
   }
   [[-74, -96, 1.25, 7], [82, -62, 1, 5], [-112, 84, .95, 3], [104, 112, 1, 5]].forEach(t => {
     tower(mid, t[0], t[1], t[2], t[3]);
+    useChunk("tower" + t[0], t[0], t[1]);
     for (let k = 0; k < 4; k++) {
       const a = 2 + k * 1.35;
       karst("mid", t[0] + Math.cos(a) * 12 * t[2], t[1] + Math.sin(a) * 12 * t[2], rnd(4, 7), rnd(4, 11));
@@ -4765,12 +4773,6 @@ void main(){
     vertexShader: "varying vec3 vN,vW;void main(){vN=normalize(mat3(modelMatrix)*normal);vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}",
     fragmentShader: ROCKFS
   });
-  [["far", 100, 430, .80, "farMountains"], ["mid", 90, 420, .70, "islandRocks"]].forEach(q => {
-    const g = new f.BufferGeometry();
-    g.setAttribute("position", new f.Float32BufferAttribute(rocks[q[0]].p, 3));
-    g.setIndex(rocks[q[0]].i); g.computeVertexNormals();
-    put(g, rockMat(q[1], q[2], q[3]), q[4]);
-  });
 
   /* ---------- 4. Sen và hoa đăng (bập bềnh theo sóng) ---------- */
   const WAVE = `float wv(vec2 p,float t){return .032*sin(.42*p.x+.30*p.y-.85*t)+.020*sin(-.25*p.x+.55*p.y+1.25*t+1.7)+.010*sin(.9*p.x+.35*p.y+2.1*t+4.1);}\n`;
@@ -4806,17 +4808,21 @@ void main(){vC=tint;vG=glow;
   lamp.add(cone, 0xffc24a, 0, .42, 0, { sx: .09, sy: .24, sz: .09, glow: 1 });
 
   /* sen tránh làn thuyền phía nam và phần sân chùa */
-  const pads = [], flowers = [];
+  const patches = [];
   [[-31, 14], [-34, -12], [-29, -36], [31, 6], [35, -26], [29, 32], [-33, 40], [-14, -48], [17, -50], [44, 24], [-46, 16]].forEach(c => {
-    const n = lite ? 14 : 30;
+    const n = lite ? 14 : 30, pads = [], flowers = [];
     for (let i = 0; i < n; i++) {
       const a = rnd(0, 6.28), r = Math.sqrt(rnd(0, 1)) * 6.5, x = c[0] + Math.cos(a) * r, z = c[1] + Math.sin(a) * r;
       pads.push([x, WL + .08 + rnd(0, .015), z, rnd(0, 6.28), rnd(.45, 1.05)]);
       if (i % 4 === 0) flowers.push([x + rnd(-.3, .3), WL + .06, z + rnd(-.3, .3), rnd(0, 6.28), rnd(.8, 1.35)]);
     }
+    patches.push({ x: c[0], z: c[1], pads, flowers });
   });
-  instanced(pad.build(), floatMat(.12), pads, "lotusPads");
-  instanced(lotus.build(), floatMat(.12), flowers, "lotusFlowers");
+  const near = []; /* vật nhỏ: chỉ vẽ khi camera đủ gần */
+  const cullable = m => { m.computeBoundingSphere(); m.boundingSphere.radius += 3; m.frustumCulled = true; return m; };
+  { const padGeo = pad.build(), flowerGeo = lotus.build(), wm = floatMat(.12);
+    patches.forEach((q, i) => near.push({ x: q.x, z: q.z, max: 150, list: [
+      cullable(instanced(padGeo, wm, q.pads, "lotusPads" + i)), cullable(instanced(flowerGeo, wm, q.flowers, "lotusFlowers" + i))] })); }
   const lamps = [];
   const nLamp = lite ? 50 : 100;
   while (lamps.length < nLamp) {
@@ -4825,7 +4831,6 @@ void main(){vC=tint;vG=glow;
     if (Math.abs(x) < 21 && z >= 30) continue;
     lamps.push([x, WL + .07, z, rnd(0, 6.28), rnd(.65, .95)]);
   }
-  instanced(lamp.build(), floatMat(1.4), lamps, "waterLanterns");
 
   /* quầng sáng (điểm mềm, cộng màu) */
   function glows(list, size, color, rise, strength) {
@@ -4847,8 +4852,16 @@ void main(){float d=length(gl_PointCoord-.5)*2.;float a=pow(max(1.-d,0.),2.2);gl
 }`
     });
     const pts = new f.Points(g, m); pts.frustumCulled = false; root.add(pts);
+    return pts;
   }
-  glows(lamps, 1.7, 0xff8a2a, 0, .9);
+  { const lampGeo = lamp.build(), lm = floatMat(1.4);
+    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach((q, i) => {
+      const list = lamps.filter(p => (p[0] < 0 ? -1 : 1) === q[0] && (p[2] < 8 ? -1 : 1) === q[1]);
+      if (!list.length) return;
+      const halo = glows(list, 1.7, 0xff8a2a, 0, .9);
+      halo.geometry.computeBoundingSphere(); halo.geometry.boundingSphere.radius += 3; halo.frustumCulled = true;
+      near.push({ x: q[0] * 42, z: q[1] < 0 ? -38 : 54, max: 200, list: [cullable(instanced(lampGeo, lm, list, "waterLanterns" + i)), halo] });
+    }); }
 
   /* ---------- 5. Đèn trời ---------- */
   const skyList = [];
@@ -4913,17 +4926,38 @@ void main(){float a=atan(vP.z,vP.x);
 
 
   /* ---------- 8a. Rừng cây, đào mai ---------- */
-  const VS_INST = `void main(){vC=tint;vG=glow;mat4 m=modelMatrix*instanceMatrix;
+  const VS_INST = `attribute vec3 icol;void main(){vC=icol;vG=glow;mat4 m=modelMatrix*instanceMatrix;
   vec4 w=m*vec4(position,1.);vN=normalize(mat3(m)*normal);vW=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`;
   /* tán gồ ghề: khối 20 mặt bị đẩy lệch */
   const clumpBase = new f.IcosahedronGeometry(1, 0);
   { const a = clumpBase.attributes.position; for (let i = 0; i < a.count; i++) {
       const x = a.getX(i), y = a.getY(i), z = a.getZ(i), k = 1 + .45 * n3(x * 2.7, y * 2.7, z * 2.7);
       a.setXYZ(i, x * k, y * k * .8, z * k); } }
-  [0x2c5a30, 0x3f6e34, 0x22462c, 0x5d7c33, 0xe77f9d, 0xeab83c].forEach((c, k) => {
-    if (!bushes[k].length) return;
-    const bag = new Bag(); bag.add(clumpBase, c, 0, 0, 0);
-    instanced(bag.build(), mat(VS_INST, 90, 420, .76), bushes[k], "forest" + k);
+  const rockFar = rockMat(100, 430, .80), rockMid = rockMat(90, 420, .70), leafMat = mat(VS_INST, 90, 420, .76);
+  const TONE = [0x2c5a30, 0x3f6e34, 0x22462c, 0x5d7c33, 0xe77f9d, 0xeab83c].map(col);
+  const clump = new Bag(); clump.add(clumpBase, 0xffffff, 0, 0, 0);
+  const clumpGeo = clump.build();
+  const rockGeo = d => {
+    const g = new f.BufferGeometry();
+    g.setAttribute("position", new f.Float32BufferAttribute(d.p, 3));
+    g.setIndex(d.i); g.computeVertexNormals(); g.computeBoundingSphere();
+    return g;
+  };
+  Object.values(chunks).forEach(c => {
+    const isFar = /^far/.test(c.key), material = isFar ? rockFar : rockMid;
+    const L = { x: c.x, z: c.z, far: isFar, hi: null, lo: null, leaf: null, total: 0 };
+    L.lo = put(rockGeo(c.lo), material, c.key + "lo"); L.lo.frustumCulled = true;
+    if (!isFar) { L.hi = put(rockGeo(c.hi), material, c.key + "hi"); L.hi.frustumCulled = true; }
+    /* trộn thứ tự để khi bớt số lượng thì rừng thưa đều */
+    for (let i = c.bushes.length - 1; i > 0; i--) { const j = Math.floor(rnd(0, i + 1)) % (i + 1), t = c.bushes[i]; c.bushes[i] = c.bushes[j]; c.bushes[j] = t; }
+    if (c.bushes.length) {
+      const g = clumpGeo.clone(), tint = new Float32Array(c.bushes.length * 3);
+      c.bushes.forEach((b, i) => TONE[b[5]].toArray(tint, i * 3));
+      g.setAttribute("icol", new f.InstancedBufferAttribute(tint, 3));
+      L.leaf = instanced(g, leafMat, c.bushes, c.key + "leaf");
+      L.leaf.computeBoundingSphere(); L.leaf.frustumCulled = true; L.total = c.bushes.length;
+    }
+    lod.push(L);
   });
 
   /* ---------- 8b. Thác nước ---------- */
@@ -4943,17 +4977,31 @@ void main(){
   });
   const spray = [];
   [0, 1, 2, 3, 4, 7, 8].forEach(idx => {
-    const k = isles[idx], a0 = Math.atan2(-k.cz, -k.cx) + rnd(-.25, .25), steps = 30, p = [], uv = [], ix = [];
+    const k = isles[idx], face = Math.atan2(-k.cz, -k.cx), steps = 30, p = [], uv = [], ix = [];
+    const reach = (a, t) => { const q = k.surf(a, t); return Math.hypot(q[0] - k.cx, q[2] - k.cz); };
+    /* chọn gân đá lồi nhất phía quay về chùa */
+    let a0 = face, best = -1e9;
+    for (let n = -8; n <= 8; n++) {
+      const a = face + n * .06, v = reach(a, .15) + reach(a, .35) + reach(a, .55) - Math.abs(n) * .12;
+      if (v > best) { best = v; a0 = a; }
+    }
+    /* đẩy mép thác ra ngoài các gờ lân cận để không bị đá che */
+    const edge = (a, t) => {
+      const q = k.surf(a, t); let r = 0;
+      for (let n = -3; n <= 3; n++) for (const dt of [-.03, 0, .03]) r = Math.max(r, reach(a + n * .045, Math.min(.98, Math.max(0, t + dt))));
+      const d = Math.hypot(q[0] - k.cx, q[2] - k.cz) || 1, m = (r + .9) / d;
+      return [k.cx + (q[0] - k.cx) * m, q[1], k.cz + (q[2] - k.cz) * m];
+    };
     for (let j = 0; j <= steps; j++) {
-      const v = j / steps, t = .74 * (1 - v), a = a0 + .06 * Math.sin(v * 7 + idx), half = (.065 + .12 * v);
-      const L = k.surf(a - half, t, 1.6), Rr = k.surf(a + half, t, 1.6);
+      const v = j / steps, t = .74 * (1 - v), a = a0 + .03 * Math.sin(v * 7 + idx), half = (.055 + .085 * v);
+      const L = edge(a - half, t), Rr = edge(a + half, t);
       p.push(...L, ...Rr); uv.push(0, v, 1, v);
       if (j < steps) { const b = j * 2; ix.push(b, b + 2, b + 1, b + 1, b + 2, b + 3); }
     }
     const g = new f.BufferGeometry();
     g.setAttribute("position", new f.Float32BufferAttribute(p, 3)); g.setAttribute("uv", new f.Float32BufferAttribute(uv, 2)); g.setIndex(ix);
-    put(g, fallMat, "waterfall" + idx);
-    const foot = k.surf(a0, .03, 2.5);
+    { const w = put(g, fallMat, "waterfall" + idx); g.computeBoundingSphere(); w.frustumCulled = true; }
+    const foot = edge(a0, .03);
     for (let i = 0; i < 6; i++) spray.push([foot[0] + rnd(-3, 3), WL + rnd(0, 1.6), foot[2] + rnd(-3, 3)]);
   });
   glows(spray, 7, 0xffd9c4, 0, .55);
@@ -5018,13 +5066,17 @@ void main(){
     });
     sky.layers.enable(1);
     scene.children.forEach(o => { if (o.isSprite) o.layers.enable(1); });
-    root.traverse(o => { if (!/^mist/.test(o.name)) o.layers.enable(1); });
+    root.traverse(o => { if (!/^mist/.test(o.name)) o.layers.enable(1); }); /* bộ LOD chỉnh lại theo từng khung */
 
     const cam = new f.PerspectiveCamera(), size = new f.Vector2();
     const pos = new f.Vector3(), dir = new f.Vector3(), up = new f.Vector3(), tgt = new f.Vector3();
     cam.layers.set(1);
     const scale = lite ? .35 : .55;
+    let frame = 0;
+    const every = lite ? 3 : 2;
+    cam.userData.mirror = true;
     waters[0].onBeforeRender = function (renderer, sc, camera) {
+      if (frame++ % every) return; /* giữ ảnh cũ: ma trận chiếu đi kèm nên vẫn khớp */
       renderer.getDrawingBufferSize(size);
       const w = Math.max(4, size.x * scale | 0), h = Math.max(4, size.y * scale | 0);
       if (rt.width !== w || rt.height !== h) rt.setSize(w, h);
@@ -5050,6 +5102,34 @@ void main(){
 
   /* đồng hồ và độ tối ngày/đêm */
   const t0 = performance.now();
+  const only = (m, main, mirror) => { if (!m) return; m.visible = main || mirror; m.layers.mask = (main ? 1 : 0) | (mirror ? 2 : 0); };
+  const eye = new f.Vector3();
+  function detail(camera) {
+    eye.setFromMatrixPosition(camera.matrixWorld);
+    for (const c of lod) {
+      const d = Math.hypot(eye.x - c.x, eye.z - c.z);
+      /* có độ trễ 8 đơn vị để không nhấp nháy ở ranh giới */
+      c.near = c.hi && d < (lite ? 120 : 165) + (c.near ? 8 : -8);
+      only(c.hi, c.near, false);
+      only(c.lo, !c.near, true); /* mặt hồ luôn soi bản nhẹ */
+      if (c.leaf) {
+        const k = c.far ? (d < 180 ? .6 : d < 300 ? .35 : .22) : d < 120 ? 1 : d < 190 ? .6 : d < 270 ? .35 : .22;
+        c.leaf.count = Math.max(1, Math.round(c.total * k * (lite ? .8 : 1)));
+        only(c.leaf, true, !c.far && d < 200);
+      }
+    }
+    for (const c of near) {
+      const d = Math.hypot(eye.x - c.x, eye.z - c.z);
+      c.on = d < c.max * (lite ? .8 : 1) + (c.on ? 8 : -8);
+      for (const m of c.list) only(m, c.on, c.on);
+    }
+  }
+  /* chọn mức chi tiết TRƯỚC khi three.js lập danh sách vẽ, để không bị hụt một khung */
+  const prevScene = scene.onBeforeRender;
+  scene.onBeforeRender = function (renderer, sc, camera) {
+    prevScene.apply(this, arguments);
+    if (!camera.userData.mirror) detail(camera);
+  };
   sky.onBeforeRender = function () {
     U.uTime.value = (performance.now() - t0) / 1000;
     U.uNight.value = Math.min(1, Math.max(0, (dayB - I.uTop.value.b) / (dayB - nightB)));
